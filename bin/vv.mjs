@@ -98,7 +98,7 @@ function specsFrom(file) {
 
 async function session(fn) {
   const server = await serve();
-  const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ["--font-render-hinting=none"] });
+  const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, protocolTimeout: 600000, args: ["--font-render-hinting=none"] });  // a busy machine stalls Chrome; the default 180 s gave up (27 Oct 2026)
   try {
     const page = await browser.newPage();
     page.on("pageerror", (e) => console.error("! page:", e.message));
