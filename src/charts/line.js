@@ -64,6 +64,27 @@ function axes(g, rows, lo, hi, ticks, [x0, y0, x1, y1], ctx, { top, right }) {
 // drawn before this one moves.
 const span = (vals, ctx) => core.spanOf(ctx.options && ctx.options.zero ? [0, ...vals] : vals);
 
+// The chart that builds (the Storyteller's moving chart, 17 Nov 2026): options.grow, 0..1, is how far
+// along the line has drawn, left to right, against the finished chart's axes. The part beyond it
+// is not drawn; a point shows once the line has reached it, and the insight and the series names
+// fade in as the line arrives. Without it, nothing changes.
+function drawn(ctx) {
+  const p = ctx.options && ctx.options.grow;
+  return Number.isFinite(p) ? Math.max(0, Math.min(1, p)) : 1;
+}
+// the points of a line up to x = xp, the last one cut where the line crosses xp
+function upTo(pts, xp) {
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const [x, y] = pts[i];
+    if (x <= xp + 0.01) { out.push([x, y]); continue; }
+    if (i > 0) { const [ax, ay] = pts[i - 1], t = (xp - ax) / ((x - ax) || 1); out.push([xp, ay + (y - ay) * t]); }
+    break;
+  }
+  return out;
+}
+const arrive = (xp, x, S) => Math.max(0, Math.min(1, (xp - (x - S * 0.06)) / (S * 0.06)));
+
 function single(g, rows, box, ctx) {
   const { S, th, paint: P } = ctx;
   const vals = rows.map((r) => r.value);
@@ -77,21 +98,23 @@ function single(g, rows, box, ctx) {
   const hasNote = Boolean(rows[insIdx] && rows[insIdx].note);
   const { X, Y, px0, px1 } = axes(g, rows, lo, hi, ticks, box, ctx,
     { top: S * (hasNote ? 0.16 : 0.072), right: S * 0.02 });
-  const pts = vals.map((v, i) => [X(i), Y(v)]);
+  const all = vals.map((v, i) => [X(i), Y(v)]), p = drawn(ctx);
+  const xp = px0 + (px1 - px0) * p, pts = p < 1 ? upTo(all, xp) : all;
   const marks = g.append("g").attr("id", "marks");
-  if (ctx.options.area !== false)
+  if (ctx.options.area !== false && (p >= 1 || pts.length > 1))
     marks.append("path").attr("id", "area").attr("fill", mix(th.roles.muted, th.ground, 0.35))
-      .attr("d", d3.line()([...pts, [px1, Y(lo)], [px0, Y(lo)]]) + "Z");
-  marks.append("path").attr("id", "line").attr("d", d3.line().curve(d3.curveLinear)(pts))
+      .attr("d", d3.line()([...pts, [pts[pts.length - 1][0], Y(lo)], [px0, Y(lo)]]) + "Z");
+  if (p >= 1 || pts.length > 1) marks.append("path").attr("id", "line").attr("d", d3.line().curve(d3.curveLinear)(pts))
     .attr("fill", "none").attr("stroke", th.roles.neutral).attr("stroke-width", S * 0.006)
     .attr("stroke-linejoin", "round").attr("stroke-linecap", "round");
-  pts.forEach(([x, y], i) => {
-    if (P.on(i)) return;
+  all.forEach(([x, y], i) => {
+    if (P.on(i) || x > xp + 0.01) return;
     core.dot(core.rowGroup(marks, i, i, P), x, y, S * 0.010 * P.grow(i), th.ground, th.roles.neutral, S * 0.004);
   });
   if (P.ins === null || P.ins === undefined) return null;
-  const i = P.ins, [x, y] = pts[i], r = S * 0.020 * P.grow(i);
+  const i = P.ins, [x, y] = all[i], r = S * 0.020 * P.grow(i);
   const ins = core.rowGroup(g.append("g").attr("id", "insight"), i, i, P);
+  if (p < 1) ins.attr("opacity", arrive(xp, x, S));
   core.dot(ins, x, y, r, P.mark(i), th.ground, S * 0.005);
   const note = rows[i].note || "", nw = S * 0.40, spx = S * 0.064, npx = S * 0.024;
   const vw = core.measure(core.num(vals[i], ctx), core.STAT_FACE, spx).w;
@@ -111,19 +134,23 @@ function several(g, rows, box, ctx) {
   const [lo, hi, ticks] = span(all, ctx);
   const lpx = S * 0.026;
   const right = Math.max(...names.map((n) => core.measure(n, "arvoBold", lpx).w)) + S * 0.03;
-  const { X, Y } = axes(g, rows, lo, hi, ticks, box, ctx, { top: S * 0.04, right });
+  const { X, Y, px0, px1 } = axes(g, rows, lo, hi, ticks, box, ctx, { top: S * 0.04, right });
+  const p = drawn(ctx), xp = px0 + (px1 - px0) * p;
   // the insight is a series here: named by "insight": "<series name>", else the first
   const hot = names.indexOf(ctx.options.insightSeries ?? names[0]);
   const marks = g.append("g").attr("id", "marks"), ends = [];
   names.forEach((n, k) => {
     const sg = marks.append("g").attr("class", "series").attr("data-series", n).attr("data-order", k);
-    const pts = rows.map((r, i) => [X(i), Y(r[n])]).filter(([, y]) => Number.isFinite(y));
+    const full = rows.map((r, i) => [X(i), Y(r[n])]).filter(([, y]) => Number.isFinite(y));
+    const pts = p < 1 ? upTo(full, xp) : full;
     const c = cols[k];   // validated as a set; fading one would undo the check
-    sg.append("path").attr("d", d3.line()(pts)).attr("fill", "none").attr("stroke", c)
+    if (p >= 1 || pts.length > 1) sg.append("path").attr("d", d3.line()(pts)).attr("fill", "none").attr("stroke", c)
       .attr("stroke-width", S * (k === hot ? 0.008 : 0.005)).attr("stroke-linejoin", "round").attr("stroke-linecap", "round");
-    const [ex, ey] = pts[pts.length - 1];
-    core.dot(sg, ex, ey, S * 0.009, c, th.ground, S * 0.003);
-    ends.push({ n, k, x: ex, y: ey, c, sg });
+    const [ex, ey] = full[full.length - 1];
+    const eg = sg.append("g");
+    if (p < 1) eg.attr("opacity", arrive(xp, ex, S));
+    core.dot(eg, ex, ey, S * 0.009, c, th.ground, S * 0.003);
+    ends.push({ n, k, x: ex, y: ey, c, sg: eg });
   });
   // direct labels at the line ends, nudged apart so they never overlap
   ends.sort((a, b) => a.y - b.y);
