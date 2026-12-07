@@ -23,16 +23,17 @@ function lines(str, face, px, width) {
   return out;
 }
 
-function drawVenn(g, rows, [x0, y0, x1, y1], ctx, words) {
+function drawVenn(g, rows, [x0, y0, x1, y1], ctx, words, bare = false) {
     const { S, th, paint: P } = ctx;
     const sets = core.listOf(rows, "sets", "venn");
     const names = [...new Set(sets.flat())].slice(0, 3), n = names.length;
     if (n < 2) throw new Error("venn: name at least two sets");
     const region = new Map(rows.map((r, i) => [keyOf(sets[i]), { v: words ? r.label : r.value, i }]));
     const total = (nm) => (words ? 0 : d3.sum(rows.filter((r, i) => sets[i].includes(nm)), (r) => r.value));
-    const cx = (x0 + x1) / 2, cy = y0 + (y1 - y0) * (n === 3 ? 0.47 : 0.5), span = Math.min(x1 - x0, (y1 - y0) * (n === 3 ? 1 : 1.3));
+    const cx = (x0 + x1) / 2, cy = y0 + (y1 - y0) * (n === 3 ? 0.47 : 0.58), span = Math.min(x1 - x0, (y1 - y0) * (n === 3 ? 1 : 1.3));
     const tmax = Math.max(...names.map(total)) || 1;
-    const rBase = span * (n === 3 ? 0.363 : 0.396), rad = names.map((s) => rBase * (words ? 1 : 0.75 + 0.25 * Math.sqrt(total(s) / tmax)));
+    // two circles side by side need less radius than three, or the pair runs off the slide
+    const rBase = span * (n === 3 ? 0.363 : 0.25), rad = names.map((s) => rBase * (words ? 1 : 0.75 + 0.25 * Math.sqrt(total(s) / tmax)));
     // fixed, symmetric places: two side by side, three in a triangle
     const d = rBase * (n === 3 ? 0.95 : 1.05);
     const at = n === 2 ? [[cx - d / 2, cy], [cx + d / 2, cy]]
@@ -53,6 +54,7 @@ function drawVenn(g, rows, [x0, y0, x1, y1], ctx, words) {
     let ib = null;
     const subsets = n === 2 ? [[0], [1], [0, 1]] : [[0], [1], [2], [0, 1], [0, 2], [1, 2], [0, 1, 2]];
     for (const ks of subsets) {
+      if (bare) break; // just the circles: nothing written inside them
       const hit = region.get(keyOf(ks.map((k) => names[k])));
       if (!hit) continue;
       const [x, y] = spot(ks), on = P.on(hit.i);
@@ -93,10 +95,34 @@ function drawVenn(g, rows, [x0, y0, x1, y1], ctx, words) {
     names.forEach((s, k) => {
       const t = way[k] * Math.PI / 180, ux = Math.cos(t), uy = Math.sin(t);
       const ex = at[k][0] + ux * rad[k], ey = at[k][1] + uy * rad[k];
+      const face = "arvoBold", px = S * 0.027, lh = px * 1.2;
+      // two circles: each name sits on its own side, above and outside its circle, with an arrow that
+      // points down to that circle (Otto, 6 Dec 2026: "maybe with arrows point to respective circles")
+      if (n === 2) {
+        // Otto, 6 Dec 2026 (chosen from a tour): each name is centred above its own circle, with a short
+        // straight arrow down onto that circle. The arrowhead is two open strokes, not a filled shape.
+        // Otto, 6 Dec 2026: one word per line, so the two names have room between them; the count, where
+        // there is one, sits after the last word
+        const words1 = String(s).split(" ").filter(Boolean);
+        const ls = words1.map((w, j) => (!words && j === words1.length - 1 ? `${w} \u00b7 ${core.num(total(s), ctx)}` : w));
+        const x = at[k][0];
+        const tailY = at[k][1] - rad[k] - S * 0.03, tipY = at[k][1] - rad[k] - S * 0.008;
+        const last = tailY - S * 0.012 - lh * 0.5 - (ls.length - 1) * lh;
+        ls.forEach((ln, j) => core.text(g, ln, { x, y: last + j * lh, face, px, fill: th.ink, align: "c", valign: "mid" }));
+        g.append("line").attr("class", "set-line").attr("x1", x).attr("y1", tailY).attr("x2", x).attr("y2", tipY)
+          .attr("stroke", th.ink).attr("stroke-width", 1.2).attr("stroke-linecap", "round");
+        const L = S * 0.016, a1 = Math.PI / 2 + 0.5, a2 = Math.PI / 2 - 0.5;
+        g.append("path").attr("class", "set-line")
+          .attr("d", `M${x + Math.cos(a1) * L},${tipY - Math.sin(a1) * L} L${x},${tipY} L${x + Math.cos(a2) * L},${tipY - Math.sin(a2) * L}`)
+          .attr("fill", "none").attr("stroke", th.ink).attr("stroke-width", 1.2).attr("stroke-linecap", "round").attr("stroke-linejoin", "round");
+        return;
+      }
       const lx = ex + ux * S * 0.05, ly = ey + uy * S * 0.05;
       g.append("line").attr("class", "set-line").attr("x1", ex).attr("y1", ey).attr("x2", lx).attr("y2", ly)
         .attr("stroke", th.ink).attr("stroke-width", 1);
-      core.text(g, words ? s : `${s} \u00b7 ${core.num(total(s), ctx)}`, { x: lx + (ux < 0 ? -1 : 1) * S * 0.01, y: ly, face: "arvoBold", px: S * 0.027, fill: th.ink, align: ux < 0 ? "r" : "l", valign: "mid" });
+      // a long set name wraps onto more lines, so it stays on the slide (Otto, 6 Dec 2026)
+      const ls = lines(words ? s : `${s} \u00b7 ${core.num(total(s), ctx)}`, face, px, S * 0.2);
+      ls.forEach((ln, j) => core.text(g, ln, { x: lx + (ux < 0 ? -1 : 1) * S * 0.01, y: ly + (j - (ls.length - 1) / 2) * lh, face, px, fill: th.ink, align: ux < 0 ? "r" : "l", valign: "mid" }));
     });
     return ib;
 }
@@ -116,5 +142,27 @@ export const vennWords = {
   needs: () => ["sets", "label"],
   insight: mostShared,
   draw: (g, rows, box, ctx) => drawVenn(g, rows, box, ctx, true),
+  ringOnHue: false,
+};
+
+// The two-circle Venn for the Storyteller (Otto, 6 Dec 2026): the same drawing with two sets, rows
+// naming ["A"], ["B"] and ["A", "B"]. The renderer already lays out two circles when it is given two.
+export const vennTwo = {
+  id: "venn-two",
+  name: "Venn, two circles",
+  needs: () => ["sets", "value"],
+  insight: mostShared,
+  draw: (g, rows, box, ctx) => drawVenn(g, rows, box, ctx, false),
+  ringOnHue: false,
+};
+
+// The conceptual two-circle Venn (Otto, 6 Dec 2026): just the two circles, the same size, each named
+// outside it. Nothing is written inside the circles or where they overlap.
+export const vennTwoWords = {
+  id: "venn-two-words",
+  name: "Venn, two circles, conceptual",
+  needs: () => ["sets"],
+  insight: mostShared,
+  draw: (g, rows, box, ctx) => drawVenn(g, rows, box, ctx, true, true),
   ringOnHue: false,
 };

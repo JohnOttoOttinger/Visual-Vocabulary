@@ -1,0 +1,25 @@
+{
+ "kicker": "Two sets",
+ "title": "TWO CIRCLES",
+ "line": "What each set holds, *and what they share*.",
+ "source": "illustrative",
+ "chart": "venn-two-words",
+ "data": [
+  {
+   "sets": [
+    "cats"
+   ]
+  },
+  {
+   "sets": [
+    "dogs"
+   ]
+  },
+  {
+   "sets": [
+    "cats",
+    "dogs"
+   ]
+  }
+ ]
+}
